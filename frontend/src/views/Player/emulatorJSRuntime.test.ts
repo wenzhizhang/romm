@@ -16,6 +16,7 @@ import {
 } from "./emulatorJSRuntime";
 
 const STORAGE_KEY = "ejs-7-n64-Test Game-settings";
+const SHARED_KEY = "romm-ejs-settings-n64";
 
 // Mimics the upstream EmulatorJS 4.2.3 instance closely enough to exercise
 // the two buggy code paths the trap patches: preGetSetting short-circuiting
@@ -24,15 +25,46 @@ const STORAGE_KEY = "ejs-7-n64-Test Game-settings";
 /* eslint-disable @typescript-eslint/no-explicit-any */
 function makeEmulator(defaultOptions: Record<string, unknown>): any {
   return {
-    config: { defaultOptions, gameId: 7 },
+    config: { defaultOptions, gameId: 7, system: "n64" },
     supportsWebgl2: true,
     rewindEnabled: false,
     videoRotation: undefined,
     webgl2Enabled: null,
     started: false,
+    settingsLoaded: false,
+    settings: {},
+    controls: {},
     menuOptionChanged: vi.fn(),
+    checkGamepadInputs: vi.fn(),
+    getCore: () => "n64",
     getLocalStorageKey() {
       return STORAGE_KEY;
+    },
+    loadSettings() {
+      this.settingsLoaded = true;
+      const raw = localStorage.getItem(this.getLocalStorageKey());
+      if (!raw) return;
+      const coreSpecific = JSON.parse(raw);
+      if (coreSpecific.controlSettings instanceof Object) {
+        this.controls = coreSpecific.controlSettings;
+      }
+      if (coreSpecific.settings instanceof Object) {
+        Object.assign(this.settings, coreSpecific.settings);
+      }
+    },
+    saveSettings() {
+      if (!this.settingsLoaded || !this.started) return;
+      localStorage.setItem(
+        this.getLocalStorageKey(),
+        JSON.stringify({
+          controlSettings: this.controls,
+          settings: this.settings,
+          cheats: [],
+        }),
+      );
+    },
+    changeSettingOption(title: string, value: unknown) {
+      this.settings[title] = value;
     },
     preGetSetting(setting: string) {
       const raw = localStorage.getItem(this.getLocalStorageKey());
@@ -317,6 +349,58 @@ describe("installEJSDefaultOptionsTrap", () => {
     expect(output).toContain("mupen64plus-FXAA = 0");
     expect(output).toContain("mupen64plus-OverscanTop = 11");
     expect(output).toContain('shader = "crt-easymode.glslp"');
+  });
+
+  it("applies shared controls and settings after per-game settings load", () => {
+    saveSettings({ shader: "game.glslp" });
+    localStorage.setItem(
+      SHARED_KEY,
+      JSON.stringify({
+        controlSettings: { 0: { 0: { value: 65 } } },
+        settings: { shader: "shared.glslp" },
+      }),
+    );
+    const emulator = makeEmulator({});
+    window.EJS_emulator = emulator;
+    emulator.started = true;
+
+    emulator.loadSettings();
+
+    expect(emulator.controls).toEqual({ 0: { 0: { value: 65 } } });
+    expect(emulator.settings.shader).toBe("shared.glslp");
+    expect(emulator.checkGamepadInputs).toHaveBeenCalled();
+  });
+
+  it("mirrors controls and settings to the shared key without cheats", () => {
+    const emulator = makeEmulator({});
+    window.EJS_emulator = emulator;
+    emulator.started = true;
+    emulator.settingsLoaded = true;
+    emulator.controls = { 0: { 0: { value: 65 } } };
+    emulator.settings = { shader: "crt-easymode.glslp" };
+
+    emulator.saveSettings();
+
+    expect(JSON.parse(localStorage.getItem(SHARED_KEY)!)).toEqual({
+      controlSettings: { 0: { 0: { value: 65 } } },
+      settings: { shader: "crt-easymode.glslp" },
+    });
+    expect(localStorage.getItem(STORAGE_KEY)).toContain('"cheats":[]');
+  });
+
+  it("lets shared settings override saved core options", () => {
+    saveSettings({ shader: "game.glslp", "mupen64plus-FXAA": "0" });
+    localStorage.setItem(
+      SHARED_KEY,
+      JSON.stringify({ settings: { shader: "shared.glslp" } }),
+    );
+    const emulator = makeEmulator({ "mupen64plus-FXAA": "1" });
+    window.EJS_emulator = emulator;
+
+    expect(emulator.preGetSetting("shader")).toBe("shared.glslp");
+    const output = emulator.getCoreSettings();
+    expect(output).toContain('shader = "shared.glslp"');
+    expect(output).toContain("mupen64plus-FXAA = 0");
   });
 
   it("recomputes constructor-captured values from defaults", () => {

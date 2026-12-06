@@ -250,6 +250,90 @@ export function invalidateEmulatorJSRomCacheIfRenamed(rom: {
   localStorage.setItem(fsNameStorageKey, rom.fs_name);
 }
 
+// EmulatorJS stores controls, settings and cheats under one per-game key.
+// Mirror the first two into a per-core key so a layout tuned in one game
+// applies to the next; cheats stay per game.
+const SHARED_SETTINGS_PREFIX = "romm-ejs-settings";
+
+interface SharedEjsSettings {
+  controlSettings?: Record<string, unknown>;
+  settings?: Record<string, unknown>;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function sharedSettingsKey(emulator: any): string {
+  const core = emulator.config?.system ?? emulator.getCore(true);
+  return `${SHARED_SETTINGS_PREFIX}-${core}`;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function readSharedSettings(emulator: any): SharedEjsSettings | null {
+  if (!window.localStorage || emulator.config?.disableLocalStorage) return null;
+  try {
+    const raw = localStorage.getItem(sharedSettingsKey(emulator));
+    const parsed = raw ? JSON.parse(raw) : null;
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch (error) {
+    console.warn("Could not load shared settings", error);
+    return null;
+  }
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function applySharedSettings(emulator: any) {
+  const shared = readSharedSettings(emulator);
+  if (!shared) return;
+  if (shared.controlSettings) {
+    emulator.controls = shared.controlSettings;
+    emulator.checkGamepadInputs?.();
+  }
+  if (shared.settings) {
+    for (const key in shared.settings) {
+      emulator.changeSettingOption(key, shared.settings[key]);
+    }
+  }
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function installSharedSettings(emulator: any) {
+  if (emulator.__rommSharedSettingsPatched) return;
+  if (
+    typeof emulator.loadSettings !== "function" ||
+    typeof emulator.saveSettings !== "function"
+  ) {
+    return;
+  }
+  emulator.__rommSharedSettingsPatched = true;
+
+  // loadSettings runs once the core has booted, after the control menu resets
+  // its controls to the defaults, so the shared layout applies there.
+  const originalLoadSettings = emulator.loadSettings.bind(emulator);
+  emulator.loadSettings = () => {
+    originalLoadSettings();
+    applySharedSettings(emulator);
+  };
+
+  const originalSaveSettings = emulator.saveSettings.bind(emulator);
+  emulator.saveSettings = () => {
+    originalSaveSettings();
+    if (
+      !window.localStorage ||
+      emulator.config?.disableLocalStorage ||
+      !emulator.settingsLoaded ||
+      !emulator.started
+    ) {
+      return;
+    }
+    localStorage.setItem(
+      sharedSettingsKey(emulator),
+      JSON.stringify({
+        controlSettings: emulator.controls,
+        settings: emulator.settings,
+      }),
+    );
+  };
+}
+
 // EmulatorJS drops the config.yaml defaults (EJS_defaultOptions) in two spots:
 // - preGetSetting short-circuits to the saved-settings localStorage object
 //   once ANY setting or control was changed, returning undefined for keys the
@@ -264,6 +348,10 @@ function installDefaultOptionsFallback(emulator: any) {
 
   const originalPreGetSetting = emulator.preGetSetting.bind(emulator);
   emulator.preGetSetting = (setting: string) => {
+    const shared = readSharedSettings(emulator);
+    if (shared?.settings?.[setting] !== undefined) {
+      return shared.settings[setting];
+    }
     const value = originalPreGetSetting(setting);
     if (value !== undefined && value !== null) return value;
     const defaults = emulator.config?.defaultOptions ?? {};
@@ -283,7 +371,11 @@ function installDefaultOptionsFallback(emulator: any) {
         console.warn("Could not load previous settings", error);
       }
     }
-    const merged = { ...defaults, ...saved };
+    const merged = {
+      ...defaults,
+      ...saved,
+      ...(readSharedSettings(emulator)?.settings ?? {}),
+    };
     let output = "";
     for (const key in merged) {
       const value = String(merged[key]);
@@ -409,6 +501,7 @@ export function installEJSDefaultOptionsTrap() {
       instance = value;
       if (!value) return;
       installDefaultOptionsFallback(value);
+      installSharedSettings(value);
       lookUpGamepadsByBrowserIndex(value);
       replayConnectedGamepads(value);
       keepArcadeBiosWhole(value);
