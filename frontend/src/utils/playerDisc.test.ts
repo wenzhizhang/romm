@@ -40,6 +40,12 @@ describe("resolveStoredDisc", () => {
     });
   });
 
+  it("drops a stored patch tool and boots the game", () => {
+    expect(
+      resolveStoredDisc("1", [file(1, "patch.exe"), file(2, "Game.iso")]),
+    ).toEqual({ disc: 2, stale: true });
+  });
+
   it("falls back to the first file without staleness when nothing was stored", () => {
     expect(resolveStoredDisc(null, files(5, 6))).toEqual({
       disc: 5,
@@ -124,6 +130,23 @@ describe("defaultDisc", () => {
     expect(defaultDisc(files(3, 4))).toBe(3);
   });
 
+  it("skips a patch archive and boots the first game image", () => {
+    expect(
+      defaultDisc([
+        file(1, "FFTpatch.exe"),
+        file(2, "FFTpatch.rar"),
+        file(3, "readme.txt"),
+        file(4, "Game [简].cso"),
+        file(5, "Game [简].iso"),
+        file(6, "Game.cso"),
+      ]),
+    ).toBe(4);
+  });
+
+  it("boots an archive when that is the only file", () => {
+    expect(defaultDisc([file(1, "Game.zip")])).toBe(1);
+  });
+
   it("boots the only file of a single-file rom carrying a playlist", () => {
     expect(defaultDisc([file(1, "Game.m3u")])).toBe(1);
   });
@@ -175,6 +198,26 @@ describe("bootableFiles", () => {
     ];
 
     expect(bootableFiles(release)).toEqual(release);
+  });
+
+  it("drops docs, media and tools that share the folder", () => {
+    const game = file(1, "Game.iso");
+
+    expect(
+      bootableFiles([
+        file(2, "readme.txt"),
+        file(3, "cover.png"),
+        file(4, "patch.exe"),
+        file(5, "trailer.mp4"),
+        game,
+      ]),
+    ).toEqual([game]);
+  });
+
+  it("keeps a Sega Genesis .md rom bootable", () => {
+    const game = file(1, "Sonic.md");
+
+    expect(bootableFiles([file(2, "readme.txt"), game])).toEqual([game]);
   });
 });
 

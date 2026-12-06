@@ -37,9 +37,57 @@ const NON_BOOTABLE_CATEGORIES: readonly RomFileCategory[] = [
   "cheat",
 ];
 
+// Files found beside a game that no core boots: docs, media and patch tools.
+// Archives stay bootable because EmulatorJS unpacks zip/7z/rar content.
+const NON_ROM_EXTENSIONS: ReadonlySet<string> = new Set([
+  "pdf",
+  "txt",
+  "nfo",
+  "doc",
+  "docx",
+  "rtf",
+  "html",
+  "htm",
+  "chm",
+  "png",
+  "jpg",
+  "jpeg",
+  "gif",
+  "webp",
+  "bmp",
+  "tif",
+  "tiff",
+  "mp3",
+  "ogg",
+  "wav",
+  "flac",
+  "m4a",
+  "opus",
+  "mp4",
+  "webm",
+  "mkv",
+  "avi",
+  "mov",
+  "exe",
+  "msi",
+  "bat",
+  "cmd",
+  "sh",
+  "apk",
+  "url",
+  "lnk",
+  "torrent",
+  "sfv",
+  "md5",
+  "sha1",
+]);
+
 function isBootableFile(file: DiscFile): boolean {
-  // A file scanned before categories existed carries none, so absence boots.
-  return !file.category || !NON_BOOTABLE_CATEGORIES.includes(file.category);
+  if (file.category && NON_BOOTABLE_CATEGORIES.includes(file.category)) {
+    return false;
+  }
+  // A file scanned before categories existed carries none, so its name decides.
+  return !NON_ROM_EXTENSIONS.has(fileExtension(file.file_name));
 }
 
 // A file outside any category folder (or in game/) is the base game; one in a
@@ -88,7 +136,7 @@ export function resolveStoredDisc(
   }
 
   const storedDiscId = storedDisc ? parseInt(storedDisc) : null;
-  const stored = files.find((f) => f.id === storedDiscId);
+  const stored = bootableFiles(files).find((f) => f.id === storedDiscId);
   if (stored) {
     // A playlist remembered from before it stopped being offered on its own.
     if (isM3uFile(stored)) return { disc: defaultDisc(files), stale: true };
@@ -122,12 +170,25 @@ function isDescriptorFile(file: DiscFile): boolean {
   );
 }
 
+// A patch pack often lands beside the game as an archive, so a disc image
+// wins the default; an archive-only rom still boots its first file.
+const ARCHIVE_EXTENSIONS: ReadonlySet<string> = new Set([
+  "7z",
+  "rar",
+  "zip",
+  "gz",
+  "tar",
+]);
+
 // A set carrying a playlist or disc sheet only boots whole; anything else boots
 // one file to avoid pulling hundreds of unused MB.
 export function defaultDisc(files: readonly DiscFile[]): DiscSelection {
   const base = allDiscFiles(files);
   if (base.length > 1 && base.some(isDescriptorFile)) return ALL_DISCS;
-  return base[0]?.id ?? null;
+  const game = base.find(
+    (f) => !ARCHIVE_EXTENSIONS.has(fileExtension(f.file_name)),
+  );
+  return (game ?? base[0])?.id ?? null;
 }
 
 // The file id to download, or null to download the rom whole.
