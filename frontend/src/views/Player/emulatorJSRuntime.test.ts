@@ -10,6 +10,7 @@ import {
   installNetplayHostAudioTap,
   loadEmulatorJSSave,
   patchNetplaySocketIo,
+  pointRetroArchBrowserAtRoot,
   pollSaveFiles,
   resolveScreenshot,
   writeArrayBuffersAsBytes,
@@ -157,6 +158,43 @@ describe("writeArrayBuffersAsBytes", () => {
 
   it("does nothing without the 4.2.3 global", () => {
     expect(() => writeArrayBuffersAsBytes()).not.toThrow();
+  });
+});
+
+describe("pointRetroArchBrowserAtRoot", () => {
+  afterEach(() => {
+    delete window.EJS_GameManager;
+  });
+
+  it("starts the content browser at the root", () => {
+    class GameManager {
+      writeFile() {}
+      getRetroArchCfg() {
+        return "audio_latency = 64\n";
+      }
+    }
+    window.EJS_GameManager = GameManager;
+    pointRetroArchBrowserAtRoot();
+
+    expect(new GameManager().getRetroArchCfg()).toBe(
+      'audio_latency = 64\nrgui_browser_directory = "/"\n',
+    );
+  });
+
+  it("wraps the class only once", () => {
+    class GameManager {
+      writeFile() {}
+      getRetroArchCfg() {
+        return "";
+      }
+    }
+    window.EJS_GameManager = GameManager;
+    pointRetroArchBrowserAtRoot();
+    const proto = window.EJS_GameManager!.prototype;
+    const patched = proto.getRetroArchCfg;
+    pointRetroArchBrowserAtRoot();
+
+    expect(proto.getRetroArchCfg).toBe(patched);
   });
 });
 

@@ -413,11 +413,26 @@ export function installEJSDefaultOptionsTrap() {
       replayConnectedGamepads(value);
       keepArcadeBiosWhole(value);
       pointSystemDirectoryAtFirmware(value);
+      pointRetroArchBrowserAtRoot();
       writeArrayBuffersAsBytes();
       applyOnlyEnabledCheats(value);
       skipDiskSelectionBeforeStart(value);
     },
   });
+}
+
+// EmulatorJS writes the launched ROM to the FS root, but RetroArch's content
+// browser starts in ~/retroarch/userdata/content, which holds no game.
+/** Starts RetroArch's "Load Content" browser at the FS root. */
+export function pointRetroArchBrowserAtRoot() {
+  const proto = window.EJS_GameManager?.prototype;
+  if (!proto || proto.__rommBrowserPatched) return;
+  const getRetroArchCfg = proto.getRetroArchCfg;
+  if (typeof getRetroArchCfg !== "function") return;
+  proto.getRetroArchCfg = function () {
+    return `${getRetroArchCfg.call(this)}rgui_browser_directory = "/"\n`;
+  };
+  proto.__rommBrowserPatched = true;
 }
 
 // 4.2.3 writes EJS_externalFiles downloads as an ArrayBuffer, which Emscripten's
