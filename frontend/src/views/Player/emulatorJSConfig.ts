@@ -79,9 +79,7 @@ declare global {
     EJS_GameManager?: {
       prototype: {
         writeFile(path: string, data: unknown): void;
-        getRetroArchCfg?(): string;
         __rommBytesPatched?: boolean;
-        __rommBrowserPatched?: boolean;
       };
     };
     // Socket.IO global, bundled by EmulatorJS and used by its netplay code.
