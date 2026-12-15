@@ -812,6 +812,21 @@ def primary_lookup_file(rom: Rom, files: list[RomFile]) -> RomFile | None:
     return max(filtered_files, key=lambda f: f.file_size_bytes, default=None)
 
 
+def _screenshot_urls_from_ss_game(rom: Rom, game: SSGame) -> list[str]:
+    """Every screenshot of the first preferred region that has any, in order."""
+    for region in get_preferred_regions(rom):
+        urls = [
+            strip_sensitive_query_params(media["url"], SENSITIVE_KEYS)
+            for media in game.get("medias", [])
+            if media.get("parent") == "jeu"
+            and media.get("type") == "ss"
+            and media.get("region", "unk") == region
+        ]
+        if urls:
+            return list(dict.fromkeys(urls))
+    return []
+
+
 def build_ss_game(rom: Rom, game: SSGame) -> SSRom:
     ss_metadata = extract_metadata_from_ss_rom(rom, game)
     preferred_media_types = get_preferred_media_types()
@@ -859,14 +874,10 @@ def build_ss_game(rom: Rom, game: SSGame) -> SSRom:
     )
     # Title screen and fanart are stored in their own dedicated media folders
     # via their *_path entries, so they must not also land in screenshots/.
-    url_screenshots = pydash.compact(
-        [
-            (
-                ss_metadata["screenshot_url"]
-                if MetadataMediaType.SCREENSHOT in preferred_media_types
-                else None
-            ),
-        ]
+    url_screenshots = (
+        _screenshot_urls_from_ss_game(rom, game)
+        if MetadataMediaType.SCREENSHOT in preferred_media_types
+        else []
     )
 
     ss_id = int(game["id"]) if game.get("id") is not None else None

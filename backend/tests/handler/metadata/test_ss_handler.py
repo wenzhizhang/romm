@@ -848,6 +848,72 @@ class TestBuildSSGame:
         assert result["ss_metadata"]["title_screen_path"]
         assert result["ss_metadata"]["fanart_path"]
 
+    def test_every_screenshot_of_the_preferred_region_is_kept(self):
+        config = _make_config(
+            region_priority=["us", "eu"],
+            scan_media=["screenshot"],
+        )
+        rom = self._make_rom()
+        game = cast(
+            SSGame,
+            {
+                "id": "42",
+                "medias": [
+                    self._make_media("ss"),
+                    {
+                        **self._make_media("ss"),
+                        "url": "https://screenscraper.example.com/ss2(us)",
+                    },
+                    # A duplicate URL must not be downloaded twice.
+                    self._make_media("ss"),
+                    {
+                        **self._make_media("ss"),
+                        "region": "eu",
+                        "url": "https://screenscraper.example.com/ss(eu)",
+                    },
+                ],
+            },
+        )
+
+        with (
+            patch("handler.metadata.ss_handler.cm.get_config", return_value=config),
+            patch(
+                "handler.metadata.ss_handler.fs_resource_handler.get_media_resources_path",
+                return_value="roms/1/100/media",
+            ),
+        ):
+            result = build_ss_game(rom, game)
+
+        assert result["url_screenshots"] == [
+            "https://screenscraper.example.com/ss(us)",
+            "https://screenscraper.example.com/ss2(us)",
+        ]
+
+    def test_screenshots_fall_back_to_the_next_preferred_region(self):
+        config = _make_config(
+            region_priority=["us", "eu"],
+            scan_media=["screenshot"],
+        )
+        rom = self._make_rom()
+        game = cast(
+            SSGame,
+            {
+                "id": "42",
+                "medias": [
+                    {
+                        **self._make_media("ss"),
+                        "region": "eu",
+                        "url": "https://screenscraper.example.com/ss(eu)",
+                    },
+                ],
+            },
+        )
+
+        with patch("handler.metadata.ss_handler.cm.get_config", return_value=config):
+            result = build_ss_game(rom, game)
+
+        assert result["url_screenshots"] == ["https://screenscraper.example.com/ss(eu)"]
+
     def test_summary_does_not_fall_back_to_unrequested_language(self):
         """An untranslated synopsis is left empty rather than served in French."""
         config = _make_config(language_priority=["de"])
